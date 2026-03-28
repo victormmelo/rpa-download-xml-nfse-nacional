@@ -1,0 +1,27 @@
+import fs from "node:fs";
+
+export function stripBom(s: string): string {
+  if (s.charCodeAt(0) === 0xfeff) return s.slice(1);
+  return s;
+}
+
+export function isPlausibleXml(body: string): boolean {
+  const t = stripBom(body.trimStart());
+  if (t.startsWith("<?xml")) return true;
+  if (/^<!DOCTYPE\s+html/i.test(t)) return false;
+  return t.startsWith("<") && t.length > 50;
+}
+
+export function existingFileValid(filePath: string): boolean {
+  if (!fs.existsSync(filePath)) return false;
+  const st = fs.statSync(filePath);
+  if (st.size < 50) return false;
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(st.size, 256));
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    return isPlausibleXml(buf.subarray(0, n).toString("utf8"));
+  } finally {
+    fs.closeSync(fd);
+  }
+}

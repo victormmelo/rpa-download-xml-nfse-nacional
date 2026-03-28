@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+downloads/
+logs/
+data/
+artifacts/
+playwright-report/
+test-results/
+*.zip
+dist/
+.DS_Store
