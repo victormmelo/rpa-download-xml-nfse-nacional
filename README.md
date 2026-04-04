@@ -36,7 +36,7 @@ Requisitos: Docker e Docker Compose v2.
    | `nfse-rpa` | API HTTP (`CMD node dist/server.js`). |
    | `nfse-rpa-worker` | Consumidor BullMQ (`CMD node dist/worker.js`). |
 
-   O Redis **não** está no Compose: use instância gerenciada ou local e configure `REDIS_URL` (ou `BULLMQ_REDIS_*`) no `.env`.
+   O Redis **não** está no Compose: use instância gerenciada ou local e configure `REDIS_URL` (ou `BULLMQ_REDIS_*`) no `.env`. Se o Redis for compartilhado com outros serviços BullMQ, defina `BULLMQ_PREFIX` (mesmo valor na API e no worker) para isolar as chaves; mudar esse valor depois não move jobs já enfileirados nas chaves antigas.
 
 4. A API usa a **rede do host** (`network_mode: host`) nos serviços `nfse-rpa` e `nfse-rpa-worker`: o processo escuta diretamente na máquina. Defina `PORT` e `HOST` no `.env`. Exemplo: `POST http://127.0.0.1:3000/api/v1/contribuinte/execucoes`.
 

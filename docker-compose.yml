@@ -3,12 +3,12 @@ services:
     image: postgres:16-alpine
     network_mode: host
     # Variáveis lidas do .env na raiz (interpolação do Compose). Alinhe DATABASE_URL dos apps (host/porta/db/user/senha).
-    command: postgres -p ${POSTGRES_PORT:-5433}
+    command: postgres -p ${POSTGRES_PORT:-5439}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-nfse}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nfse}
       POSTGRES_DB: ${POSTGRES_DB:-nfse_rpa}
-      POSTGRES_PORT: ${POSTGRES_PORT:-5433}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5439}
     volumes:
       - nfse_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -30,7 +30,8 @@ services:
     env_file:
       - .env
     environment:
-      NODE_ENV: production
+      # Interpolado do .env na raiz (Compose); padrão production se ausente.
+      NODE_ENV: ${NODE_ENV:-production}
       HOST: 0.0.0.0
       # DATABASE_URL vem do .env (ex.: postgresql://USER:PASS@127.0.0.1:PORT/DB com rede host).
     volumes:
@@ -51,7 +52,7 @@ services:
     env_file:
       - .env
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       # DATABASE_URL vem do .env
     volumes:
       - ./downloads:/app/downloads

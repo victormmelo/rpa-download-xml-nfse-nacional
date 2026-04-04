@@ -1,5 +1,5 @@
 import { Queue } from "bullmq";
-import { createRedisConnection } from "./redis.js";
+import { bullmqPrefixOptions, createRedisConnection } from "./redis.js";
 
 export const CONTRIBUINTE_QUEUE_NAME = "nfse-contribuinte";
 
@@ -28,6 +28,7 @@ export function getContribuinteQueue(): Queue<ContribuinteJobPayload> {
     queueInstance = new Queue<ContribuinteJobPayload>(CONTRIBUINTE_QUEUE_NAME, {
       connection,
       defaultJobOptions: readDefaultJobOptions(),
+      ...bullmqPrefixOptions(),
     });
   }
   return queueInstance;
