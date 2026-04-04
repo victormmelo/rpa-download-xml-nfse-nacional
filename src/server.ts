@@ -148,7 +148,7 @@ async function buildApp() {
         });
       }
 
-      const runId = createRunId();
+      const runId = createRunId({ timeZone: baseConfig.runIdTimeZone });
       const log = createFileLogger(baseConfig, runId);
       const config = withRunParams(baseConfig, {
         usuario: body.usuario,

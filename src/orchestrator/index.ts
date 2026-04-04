@@ -15,6 +15,9 @@ import {
   goToProximaPaginaListagem,
   hasProximaPaginaListagem,
 } from "../steps/paginacao-emitidas.js";
+import { createFlowArtifactStamp } from "./run-id.js";
+
+export { createRunId } from "./run-id.js";
 
 function ensureDirs(config: AppConfig): void {
   const dirs =
@@ -30,13 +33,6 @@ function ensureDirs(config: AppConfig): void {
   for (const p of dirs) {
     fs.mkdirSync(p, { recursive: true });
   }
-}
-
-export function createRunId(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  return `run-${stamp}`;
 }
 
 export interface ListagemPhaseResult {
@@ -196,7 +192,7 @@ export async function runContribuinteFlow(
   });
 
   const session = await launchSession(config, headless);
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const stamp = createFlowArtifactStamp(config.runIdTimeZone);
 
   const fail = (
     shot: string | undefined,

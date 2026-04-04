@@ -87,6 +87,8 @@ export interface AppConfig {
   recebidas: EmitidasConfig;
   /** Se false, após emitidas o fluxo encerra sem abrir Notas recebidas. */
   runRecebidas: boolean;
+  /** IANA: usado em `runId` e carimbos de screenshot (padrão horário de Brasília). */
+  runIdTimeZone: string;
 }
 
 /** Parâmetros por execução (API): credenciais e período no formato DD/MM/AAAA do portal. */
@@ -148,6 +150,16 @@ function parseDownloadSubdirMode(v: string | undefined): "runId" | "period" | "n
   if (x === "period" || x === "periodo") return "period";
   if (x === "none" || x === "flat" || x === "") return "none";
   return "runId";
+}
+
+function assertValidIanaTimeZone(tz: string): void {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+  } catch {
+    throw new Error(
+      `NFSE_RUN_ID_TIMEZONE inválido: "${tz}". Use um ID IANA (ex.: America/Sao_Paulo).`,
+    );
+  }
 }
 
 function parseStorageBackend(): AppStorageConfig {
@@ -288,6 +300,9 @@ export function loadAppConfigFromEnv(): AppConfig {
 
   const emitidas = buildEmitidasConfig();
 
+  const runIdTimeZone = env("NFSE_RUN_ID_TIMEZONE", "America/Sao_Paulo")!;
+  assertValidIanaTimeZone(runIdTimeZone);
+
   return {
     paths,
     storage: parseStorageBackend(),
@@ -309,6 +324,7 @@ export function loadAppConfigFromEnv(): AppConfig {
     emitidas,
     recebidas: buildRecebidasConfig(emitidas),
     runRecebidas: parseRunRecebidas(env("NFSE_RUN_RECEBIDAS")),
+    runIdTimeZone,
   };
 }
 

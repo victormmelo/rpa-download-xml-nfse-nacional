@@ -33,7 +33,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const runId = createRunId();
+  const runId = createRunId({ timeZone: config.runIdTimeZone });
   const log = createFileLogger(config, runId);
 
   try {

@@ -17,7 +17,7 @@ import {
   CONTRIBUINTE_QUEUE_NAME,
   type ContribuinteJobPayload,
 } from "./queue/contribuinte-queue.js";
-import { createRedisConnection } from "./queue/redis.js";
+import { bullmqPrefixOptions, createRedisConnection } from "./queue/redis.js";
 import { loadAppConfigFromEnv, withRunParams } from "./config/index.js";
 import {
   decryptJson,
@@ -87,7 +87,10 @@ async function main(): Promise<void> {
         return;
       }
 
-      const runId = createRunId();
+      const runId = createRunId({
+        jobId,
+        timeZone: baseConfig.runIdTimeZone,
+      });
       const claimed = await claimJob(jobId, runId);
       if (!claimed) {
         const snap = await findJobById(jobId);
@@ -200,7 +203,7 @@ async function main(): Promise<void> {
         await log.close();
       }
     },
-    { connection, concurrency },
+    { connection, concurrency, ...bullmqPrefixOptions() },
   );
 
   worker.on("failed", (j, err) => {
