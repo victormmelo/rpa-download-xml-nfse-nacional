@@ -29,14 +29,14 @@ export function existingFileValid(filePath: string): boolean {
 const CSTAT_TAG_RE = /<cStat\b[^>]*>[\s\S]*?<\/cStat>/gi;
 
 /**
- * Substitui todas as ocorrências de `<cStat>…</cStat>` por `<cStat>200</cStat>`.
+ * Substitui todas as ocorrências de `<cStat>…</cStat>` por `<cStat>2</cStat>`.
  * Usado quando a listagem do portal indica NFS-e cancelada e o XML precisa refletir o código acordado com o consumidor.
  */
 export function applyCstatCancelada(xml: string): { out: string; matchCount: number } {
   let matchCount = 0;
   const out = xml.replace(CSTAT_TAG_RE, () => {
     matchCount += 1;
-    return "<cStat>200</cStat>";
+    return "<cStat>2</cStat>";
   });
   return { out, matchCount };
 }

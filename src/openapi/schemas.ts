@@ -34,7 +34,7 @@ export const listagemPhaseSchema = {
     notasCanceladas: {
       type: "integer",
       description:
-        "Contagem de linhas com link válido onde o portal indica NFS-e cancelada; o XML gravado pode ter <cStat>200</cStat>.",
+        "Contagem de linhas com link válido onde o portal indica NFS-e cancelada; o XML gravado pode ter <cStat>2</cStat>.",
     },
     downloadDir: {
       type: "string",

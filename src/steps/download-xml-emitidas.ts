@@ -62,7 +62,7 @@ function patchBodyIfCancelada(body: string, cancelada: boolean, log: Logger, id:
     log.warn("Nota cancelada na listagem, mas não há <cStat> no XML para ajustar", { id });
     return body;
   }
-  log.info("XML ajustado para cancelada (cStat=200)", { id, ocorrenciasCStat: matchCount });
+  log.info("XML ajustado para cancelada (cStat=2)", { id, ocorrenciasCStat: matchCount });
   return out;
 }
 
