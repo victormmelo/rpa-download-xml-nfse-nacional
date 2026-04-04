@@ -5,8 +5,10 @@ import { loadAppConfigFromEnv } from "./config/index.js";
 import { createFileLogger } from "./logger/index.js";
 import type { ListagemPhaseResult } from "./orchestrator/index.js";
 import { createRunId, runContribuinteFlow } from "./orchestrator/index.js";
+import { registerProcessErrorHandlers } from "./util/process-error-handlers.js";
 
 dotenv.config();
+registerProcessErrorHandlers("nfse_rpa_cli");
 
 function parseArgs(argv: string[]): { headless: boolean } {
   const headless = argv.includes("--headless");
@@ -63,4 +65,8 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+main().catch((err) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`[nfse-rpa] ${msg}`);
+  process.exitCode = 1;
+});

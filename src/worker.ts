@@ -27,6 +27,9 @@ import {
   type JobPayloadPlain,
 } from "./security/payload-crypto.js";
 import { deliverWebhook } from "./webhook/deliver.js";
+import { registerProcessErrorHandlers } from "./util/process-error-handlers.js";
+
+registerProcessErrorHandlers("nfse_rpa_worker");
 
 function readWebhookSecret(row: NfseJobRow): string | undefined {
   if (
@@ -95,10 +98,16 @@ async function main(): Promise<void> {
   await maybePurge();
   await maybeFailStaleRunning();
   const purgeInterval = setInterval(() => {
-    void maybePurge();
+    void maybePurge().catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      logLine({ err: msg }, "purge_failed");
+    });
   }, 24 * 60 * 60 * 1000);
   const staleRunningInterval = setInterval(() => {
-    void maybeFailStaleRunning();
+    void maybeFailStaleRunning().catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      logLine({ err: msg }, "stale_running_sweep_failed");
+    });
   }, 15 * 60 * 1000);
 
   const worker = new Worker<ContribuinteJobPayload>(
@@ -277,8 +286,15 @@ async function main(): Promise<void> {
     await closePool();
     process.exit(0);
   };
-  process.on("SIGINT", () => void shutdown());
-  process.on("SIGTERM", () => void shutdown());
+  const onShutdownSignal = () => {
+    void shutdown().catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      logLine({ err: msg }, "shutdown_failed");
+      process.exit(1);
+    });
+  };
+  process.on("SIGINT", onShutdownSignal);
+  process.on("SIGTERM", onShutdownSignal);
 
   logLine({ concurrency }, "worker_started");
 }

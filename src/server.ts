@@ -10,12 +10,16 @@ import {
 } from "./config/index.js";
 import { createFileLogger } from "./logger/index.js";
 import { randomUUID } from "node:crypto";
-import { flowResultSchema } from "./openapi/schemas.js";
+import { flowResultSchema, httpError500Schema } from "./openapi/schemas.js";
 import { registerApiKeyAuth } from "./plugins/api-key-auth.js";
+import { registerGlobalErrorHandler } from "./plugins/global-error-handler.js";
 import { registerContribuinteAsyncRoutes } from "./routes/contribuinte-async.js";
 import { createRunId, runContribuinteFlow } from "./orchestrator/index.js";
 import { closeContribuinteQueue } from "./queue/contribuinte-queue.js";
 import { closePool } from "./db/client.js";
+import { registerProcessErrorHandlers } from "./util/process-error-handlers.js";
+
+registerProcessErrorHandlers("nfse_rpa_api");
 
 const PORT = Number(process.env.PORT ?? "3000");
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -52,6 +56,7 @@ async function buildApp() {
   });
 
   registerApiKeyAuth(app);
+  registerGlobalErrorHandler(app);
 
   await app.register(swagger, {
     openapi: {
@@ -124,6 +129,7 @@ async function buildApp() {
               message: { type: "string" },
             },
           },
+          500: httpError500Schema,
         },
       },
     },
@@ -195,8 +201,14 @@ async function main(): Promise<void> {
     await closePool();
     process.exit(0);
   };
-  process.on("SIGINT", () => void shutdown());
-  process.on("SIGTERM", () => void shutdown());
+  const onShutdownSignal = () => {
+    void shutdown().catch((err) => {
+      app.log.error({ err }, "shutdown_failed");
+      process.exit(1);
+    });
+  };
+  process.on("SIGINT", onShutdownSignal);
+  process.on("SIGTERM", onShutdownSignal);
 
   try {
     await app.listen({ port: PORT, host: HOST });

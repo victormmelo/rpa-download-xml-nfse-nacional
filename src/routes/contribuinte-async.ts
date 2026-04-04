@@ -9,7 +9,7 @@ import {
   findJobByIdempotencyKey,
   markJobCancelled,
 } from "../jobs/repository.js";
-import { flowResultSchema } from "../openapi/schemas.js";
+import { flowResultSchema, httpError500Schema } from "../openapi/schemas.js";
 import { enqueueContribuinteJob, removeQueuedContribuinteJob } from "../queue/contribuinte-queue.js";
 import { encryptJson, encryptUtf8, type JobPayloadPlain } from "../security/payload-crypto.js";
 
@@ -150,6 +150,7 @@ export async function registerContribuinteAsyncRoutes(app: FastifyInstance): Pro
               message: { type: "string" },
             },
           },
+          500: httpError500Schema,
         },
       },
     },
@@ -297,6 +298,7 @@ export async function registerContribuinteAsyncRoutes(app: FastifyInstance): Pro
               message: { type: "string" },
             },
           },
+          500: httpError500Schema,
         },
       },
     },
@@ -358,6 +360,7 @@ export async function registerContribuinteAsyncRoutes(app: FastifyInstance): Pro
               message: { type: "string" },
             },
           },
+          500: httpError500Schema,
         },
       },
     },

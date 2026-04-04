@@ -1,5 +1,23 @@
 /** Fragmentos JSON Schema reutilizados no OpenAPI (síncrono + assíncrono). */
 
+/** Resposta JSON padrão para 500 (handler global em `registerGlobalErrorHandler`). */
+export const httpError500Schema = {
+  description:
+    "Erro interno ou falha não prevista. Em produção a mensagem é genérica; use `requestId` para correlacionar com logs.",
+  type: "object",
+  properties: {
+    statusCode: { type: "integer" },
+    error: { type: "string" },
+    message: { type: "string" },
+    requestId: { type: "string" },
+    code: {
+      type: "string",
+      description: "Opcional; ex.: código Prisma (`prisma_P20xx`).",
+    },
+  },
+  required: ["statusCode", "error", "message", "requestId"],
+} as const;
+
 export const listagemPhaseSchema = {
   type: "object",
   properties: {
