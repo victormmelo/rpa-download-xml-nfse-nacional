@@ -1,0 +1,16 @@
+services:
+  nfse-rpa:
+    build: .
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+    volumes:
+      - ./downloads:/app/downloads
+      - ./logs:/app/logs
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data
+    shm_size: "2gb"
+    restart: unless-stopped
