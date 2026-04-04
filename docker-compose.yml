@@ -1,16 +1,22 @@
 services:
   postgres:
     image: postgres:16-alpine
+    network_mode: host
+    # Variáveis lidas do .env na raiz (interpolação do Compose). Alinhe DATABASE_URL dos apps (host/porta/db/user/senha).
+    command: postgres -p ${POSTGRES_PORT:-5433}
     environment:
-      POSTGRES_USER: nfse
-      POSTGRES_PASSWORD: nfse
-      POSTGRES_DB: nfse_rpa
-    ports:
-      - "5433:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-nfse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nfse}
+      POSTGRES_DB: ${POSTGRES_DB:-nfse_rpa}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5433}
     volumes:
       - nfse_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nfse -d nfse_rpa"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB -p $$POSTGRES_PORT",
+        ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -26,8 +32,7 @@ services:
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
-      # Com network_mode: host o hostname "postgres" não resolve; use 127.0.0.1.
-      DATABASE_URL: postgresql://nfse:nfse@127.0.0.1:5433/nfse_rpa
+      # DATABASE_URL vem do .env (ex.: postgresql://USER:PASS@127.0.0.1:PORT/DB com rede host).
     volumes:
       - ./downloads:/app/downloads
       - ./logs:/app/logs
@@ -47,7 +52,7 @@ services:
       - .env
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgresql://nfse:nfse@127.0.0.1:5433/nfse_rpa
+      # DATABASE_URL vem do .env
     volumes:
       - ./downloads:/app/downloads
       - ./logs:/app/logs
