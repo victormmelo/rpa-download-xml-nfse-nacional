@@ -53,7 +53,11 @@ function jobStatusResponseSchema() {
       finishedAt: { type: "string", format: "date-time" },
       result: flowResultSchema,
       errorMessage: { type: "string" },
-      errorCode: { type: "string" },
+      errorCode: {
+        type: "string",
+        description:
+          "Ex.: FLOW_ERROR (fluxo RPA com ok=false), STALE_RUNNING (execução órfã), ou código infra opcional.",
+      },
     },
     required: ["jobId", "status", "createdAt", "updatedAt"],
   } as const;
@@ -97,7 +101,8 @@ export async function registerContribuinteAsyncRoutes(app: FastifyInstance): Pro
             webhookUrl: {
               type: "string",
               format: "uri",
-              description: "URL para POST ao finalizar (sucesso ou falha infra).",
+              description:
+                "URL para POST ao finalizar (sucesso, falha de fluxo FLOW_ERROR ou falha infra).",
             },
             webhookSecret: {
               type: "string",
@@ -275,6 +280,8 @@ export async function registerContribuinteAsyncRoutes(app: FastifyInstance): Pro
       schema: {
         tags: ["jobs"],
         summary: "Consultar status e resultado do job",
+        description:
+          "Em `failed`, use `errorMessage` e `errorCode`. `result` pode conter o `FlowResult` parcial (ex.: screenshot) quando `errorCode` é FLOW_ERROR.",
         params: {
           type: "object",
           required: ["jobId"],

@@ -132,6 +132,30 @@ export async function markJobFailedInfra(
   });
 }
 
+/** Fluxo terminou com `FlowResult.ok === false` (erro de negócio/RPA capturado no orchestrator). */
+export async function markJobFailedFlow(id: string, result: FlowResult): Promise<void> {
+  const prisma = getPrisma();
+  const message =
+    result.errorMessage?.trim() || "Fluxo RPA concluído sem sucesso.";
+  await prisma.nfseJob.update({
+    where: { id },
+    data: {
+      status: "failed",
+      errorMessage: message,
+      errorCode: "FLOW_ERROR",
+      finishedAt: new Date(),
+      resultJson: result as unknown as Prisma.InputJsonValue,
+      payloadCiphertext: null,
+      payloadNonce: null,
+      payloadTag: null,
+      webhookSecretCiphertext: null,
+      webhookSecretNonce: null,
+      webhookSecretTag: null,
+      credentialsClearedAt: new Date(),
+    },
+  });
+}
+
 export async function markJobCancelled(id: string): Promise<void> {
   const prisma = getPrisma();
   await prisma.nfseJob.update({
@@ -171,6 +195,39 @@ export async function purgeFinishedJobsOlderThan(retentionDays: number): Promise
     where: {
       finishedAt: { lt: cutoff },
       status: { in: ["succeeded", "failed", "cancelled"] },
+    },
+  });
+  return res.count;
+}
+
+const STALE_RUNNING_MESSAGE =
+  "Job ficou em execução além do tempo máximo esperado (possível queda do worker ou inconsistência).";
+
+/**
+ * Marca jobs `running` com `startedAt` anterior a `maxAgeMs` como `failed`.
+ * `maxAgeMs <= 0` não altera nada (use para desativar o sweeper).
+ */
+export async function failStaleRunningJobs(maxAgeMs: number): Promise<number> {
+  if (maxAgeMs <= 0) return 0;
+  const prisma = getPrisma();
+  const cutoff = new Date(Date.now() - maxAgeMs);
+  const res = await prisma.nfseJob.updateMany({
+    where: {
+      status: "running",
+      startedAt: { lt: cutoff },
+    },
+    data: {
+      status: "failed",
+      errorMessage: STALE_RUNNING_MESSAGE,
+      errorCode: "STALE_RUNNING",
+      finishedAt: new Date(),
+      payloadCiphertext: null,
+      payloadNonce: null,
+      payloadTag: null,
+      webhookSecretCiphertext: null,
+      webhookSecretNonce: null,
+      webhookSecretTag: null,
+      credentialsClearedAt: new Date(),
     },
   });
   return res.count;

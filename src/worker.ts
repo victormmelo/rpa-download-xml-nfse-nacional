@@ -4,8 +4,10 @@ import { closePool } from "./db/client.js";
 import { runMigrations } from "./db/run-migrations.js";
 import {
   claimJob,
+  failStaleRunningJobs,
   findJobById,
   incrementAttemptCount,
+  markJobFailedFlow,
   markJobFailedInfra,
   markJobSucceeded,
   purgeFinishedJobsOlderThan,
@@ -54,6 +56,32 @@ async function maybePurge(): Promise<void> {
   if (n > 0) logLine({ purgedJobs: n }, "purge_old_jobs");
 }
 
+/** Idade mínima (ms) de `running` para marcar como failed; 0 = sweeper desligado. */
+function readStaleRunningMaxAgeMs(): number {
+  const explicit = process.env.NFSE_STALE_RUNNING_MS;
+  if (explicit !== undefined && explicit.trim() !== "") {
+    const n = Number(explicit);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return n;
+  }
+  const jobTimeout = Math.max(
+    1000,
+    Number(process.env.NFSE_JOB_TIMEOUT_MS ?? String(45 * 60 * 1000)),
+  );
+  const margin = Math.max(
+    0,
+    Number(process.env.NFSE_STALE_RUNNING_MARGIN_MS ?? String(30 * 60 * 1000)),
+  );
+  return jobTimeout + margin;
+}
+
+async function maybeFailStaleRunning(): Promise<void> {
+  const maxAge = readStaleRunningMaxAgeMs();
+  if (maxAge <= 0) return;
+  const n = await failStaleRunningJobs(maxAge);
+  if (n > 0) logLine({ staleFailedJobs: n }, "stale_running_jobs_failed");
+}
+
 async function main(): Promise<void> {
   await runMigrations();
 
@@ -65,9 +93,13 @@ async function main(): Promise<void> {
   const baseConfig = loadAppConfigFromEnv();
 
   await maybePurge();
+  await maybeFailStaleRunning();
   const purgeInterval = setInterval(() => {
     void maybePurge();
   }, 24 * 60 * 60 * 1000);
+  const staleRunningInterval = setInterval(() => {
+    void maybeFailStaleRunning();
+  }, 15 * 60 * 1000);
 
   const worker = new Worker<ContribuinteJobPayload>(
     CONTRIBUINTE_QUEUE_NAME,
@@ -149,24 +181,48 @@ async function main(): Promise<void> {
           runId,
         );
 
-        await markJobSucceeded(jobId, result);
-        logLine(
-          {
-            jobId,
-            runId,
-            correlationId: row.correlationId,
-            ok: result.ok,
-          },
-          "job_succeeded",
-        );
+        if (!result.ok) {
+          await markJobFailedFlow(jobId, result);
+          logLine(
+            {
+              jobId,
+              runId,
+              correlationId: row.correlationId,
+              errorCode: "FLOW_ERROR",
+            },
+            "job_failed_flow",
+          );
+          if (row.webhookUrl) {
+            const errMsg =
+              result.errorMessage?.trim() || "Fluxo RPA concluído sem sucesso.";
+            await deliverWebhook(row.webhookUrl, webhookSecret, {
+              jobId,
+              status: "failed",
+              runId,
+              errorMessage: errMsg,
+              result,
+            });
+          }
+        } else {
+          await markJobSucceeded(jobId, result);
+          logLine(
+            {
+              jobId,
+              runId,
+              correlationId: row.correlationId,
+              ok: true,
+            },
+            "job_succeeded",
+          );
 
-        if (row.webhookUrl) {
-          await deliverWebhook(row.webhookUrl, webhookSecret, {
-            jobId,
-            status: "succeeded",
-            runId,
-            result,
-          });
+          if (row.webhookUrl) {
+            await deliverWebhook(row.webhookUrl, webhookSecret, {
+              jobId,
+              status: "succeeded",
+              runId,
+              result,
+            });
+          }
         }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -215,6 +271,7 @@ async function main(): Promise<void> {
 
   const shutdown = async () => {
     clearInterval(purgeInterval);
+    clearInterval(staleRunningInterval);
     await worker.close();
     await connection.quit();
     await closePool();

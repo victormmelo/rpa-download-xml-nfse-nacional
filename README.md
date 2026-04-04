@@ -85,7 +85,8 @@ Se o utilizador no host não for o mesmo UID/GID que o processo dentro da imagem
 - **API:** `NFSE_API_KEYS` (lista separada por vírgula) e `Authorization: Bearer <chave>`. Com `NFSE_API_KEY_REQUIRED=true`, a autenticação é obrigatória (e exige chaves configuradas).
 - **Correlação:** envie `X-Correlation-Id` (também usado como `reqId` no Fastify quando presente). Jobs aceitam `X-Idempotency-Key` ou `idempotencyKey` no corpo.
 - **Retenção:** `NFSE_JOB_RETENTION_DAYS` > 0 remove periodicamente jobs finalizados antigos do PostgreSQL (worker).
-- **Fila:** `NFSE_WORKER_CONCURRENCY`, `NFSE_JOB_TIMEOUT_MS`, `NFSE_JOB_MAX_ATTEMPTS` (retries só para **throws**; resultado `FlowResult` com `ok: false` encerra sem retry).
+- **Fila:** `NFSE_WORKER_CONCURRENCY`, `NFSE_JOB_TIMEOUT_MS`, `NFSE_JOB_MAX_ATTEMPTS` (retries só para **throws**). `FlowResult` com `ok: false` grava **`failed`** com `errorCode=FLOW_ERROR` e `result` parcial (sem retry).
+- **Running órfão:** o worker marca periodicamente jobs `running` muito antigos como **`failed`** (`STALE_RUNNING`); ajuste `NFSE_STALE_RUNNING_MS` ou `NFSE_STALE_RUNNING_MARGIN_MS` (ver `.env.example`).
 
 ### Proxy / URL pública
 
