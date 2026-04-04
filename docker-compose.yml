@@ -1,12 +1,33 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nfse
+      POSTGRES_PASSWORD: nfse
+      POSTGRES_DB: nfse_rpa
+    ports:
+      - "5433:5432"
+    volumes:
+      - nfse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nfse -d nfse_rpa"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   nfse-rpa:
     build: .
     network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
+      # Com network_mode: host o hostname "postgres" não resolve; use 127.0.0.1.
+      DATABASE_URL: postgresql://nfse:nfse@127.0.0.1:5433/nfse_rpa
     volumes:
       - ./downloads:/app/downloads
       - ./logs:/app/logs
@@ -14,3 +35,27 @@ services:
       - ./data:/app/data
     shm_size: "2gb"
     restart: unless-stopped
+    command: ["node", "dist/server.js"]
+
+  nfse-rpa-worker:
+    build: .
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://nfse:nfse@127.0.0.1:5433/nfse_rpa
+    volumes:
+      - ./downloads:/app/downloads
+      - ./logs:/app/logs
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data
+    shm_size: "2gb"
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+
+volumes:
+  nfse_pgdata:

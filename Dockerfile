@@ -8,9 +8,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY tsconfig.json ./
+COPY prisma ./prisma/
 COPY src ./src/
 
-RUN npm run build && npm prune --omit=dev
+RUN npx prisma generate && npm run build && npm prune --omit=dev
 
 EXPOSE 3000
 

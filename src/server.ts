@@ -2,13 +2,20 @@ import "dotenv/config";
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import swagger from "@fastify/swagger";
+import { runMigrations } from "./db/run-migrations.js";
 import {
   isValidPortalDate,
   loadAppConfigFromEnv,
   withRunParams,
 } from "./config/index.js";
 import { createFileLogger } from "./logger/index.js";
+import { randomUUID } from "node:crypto";
+import { flowResultSchema } from "./openapi/schemas.js";
+import { registerApiKeyAuth } from "./plugins/api-key-auth.js";
+import { registerContribuinteAsyncRoutes } from "./routes/contribuinte-async.js";
 import { createRunId, runContribuinteFlow } from "./orchestrator/index.js";
+import { closeContribuinteQueue } from "./queue/contribuinte-queue.js";
+import { closePool } from "./db/client.js";
 
 const PORT = Number(process.env.PORT ?? "3000");
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -18,59 +25,33 @@ const HANDLER_TIMEOUT_MS = Number(
 const OPENAPI_SERVER_URL =
   process.env.OPENAPI_SERVER_URL ?? `http://127.0.0.1:${PORT}`;
 
-const listagemPhaseSchema = {
-  type: "object",
-  properties: {
-    linhasListadas: { type: "integer" },
-    paginasProcessadas: { type: "integer" },
-    xmlBaixados: { type: "integer" },
-    xmlPulados: { type: "integer" },
-    xmlFalhas: { type: "integer" },
-    downloadDir: {
-      type: "string",
-      description:
-        "Pasta local dos XMLs ou URI s3://bucket/prefix/.../ conforme NFSE_STORAGE_BACKEND.",
-    },
-  },
-  required: [
-    "linhasListadas",
-    "paginasProcessadas",
-    "xmlBaixados",
-    "xmlPulados",
-    "xmlFalhas",
-  ],
-} as const;
-
-const flowResultSchema = {
-  type: "object",
-  properties: {
-    ok: { type: "boolean" },
-    runId: { type: "string" },
-    screenshotPath: {
-      type: "string",
-      description: "Caminho local .png ou s3://... quando storage S3.",
-    },
-    screenshotPathRecebidas: {
-      type: "string",
-      description: "Caminho local .png ou s3://... quando storage S3.",
-    },
-    exitCode: { type: "integer" },
-    errorMessage: { type: "string" },
-    emitidas: listagemPhaseSchema,
-    recebidas: listagemPhaseSchema,
-  },
-  required: ["ok", "runId", "exitCode", "emitidas"],
-} as const;
-
 async function buildApp() {
   const baseConfig = loadAppConfigFromEnv();
 
   const app = Fastify({
-    logger: true,
+    logger: {
+      level: process.env.LOG_LEVEL ?? "info",
+      serializers: {
+        req(request) {
+          return {
+            method: request.method,
+            url: request.url,
+            correlationId: request.headers["x-correlation-id"],
+          };
+        },
+      },
+    },
     requestTimeout: 0,
     connectionTimeout: 0,
     handlerTimeout: HANDLER_TIMEOUT_MS,
+    genReqId: (req) => {
+      const h = req.headers["x-correlation-id"];
+      if (typeof h === "string" && h.trim()) return h.trim();
+      return randomUUID();
+    },
   });
+
+  registerApiKeyAuth(app);
 
   await app.register(swagger, {
     openapi: {
@@ -78,15 +59,17 @@ async function buildApp() {
       info: {
         title: "NFSe Nacional RPA",
         description:
-          "Execução síncrona do fluxo Playwright (login, notas emitidas/recebidas, download de XML). Credenciais e período vêm no corpo da requisição.",
-        version: "0.1.0",
+          "Execução síncrona (`POST /api/v1/contribuinte/execucao`) e assíncrona (`POST /api/v1/contribuinte/execucoes` → **202** + polling em `GET .../execucoes/:jobId` e/ou webhook). Credenciais no modo assíncrono ficam cifradas no PostgreSQL até o worker executar. Fila: BullMQ + Redis gerenciado (variáveis `REDIS_URL` ou `BULLMQ_REDIS_*`).",
+        version: "0.2.0",
       },
       servers: [{ url: OPENAPI_SERVER_URL }],
-      tags: [{ name: "contribuinte", description: "Fluxo contribuinte" }],
+      tags: [
+        { name: "contribuinte", description: "Fluxo contribuinte (síncrono)" },
+        { name: "jobs", description: "Jobs assíncronos (fila + PostgreSQL)" },
+      ],
     },
   });
 
-  // Scalar em localhost vs 127.0.0.1 são origens diferentes; o browser envia preflight OPTIONS.
   if (process.env.NODE_ENV === "development") {
     await app.register(cors, { origin: true });
   }
@@ -96,9 +79,9 @@ async function buildApp() {
     {
       schema: {
         tags: ["contribuinte"],
-        summary: "Executar coleta (emitidas e, se configurado, recebidas)",
+        summary: "Executar coleta (emitidas e, se configurado, recebidas) — síncrono",
         description:
-          "Datas no formato **DD/MM/AAAA** (igual ao portal). A execução é síncrona: o cliente HTTP deve usar timeout compatível com `NFSE_API_HANDLER_TIMEOUT_MS` (padrão 45 min).",
+          "Datas no formato **DD/MM/AAAA** (igual ao portal). A execução é síncrona: o cliente HTTP deve usar timeout compatível com `NFSE_API_HANDLER_TIMEOUT_MS` (padrão 45 min). Para não manter a conexão aberta, use `POST /api/v1/contribuinte/execucoes`.",
         body: {
           type: "object",
           required: ["usuario", "senha", "periodoInicial", "periodoFinal"],
@@ -128,7 +111,8 @@ async function buildApp() {
         },
         response: {
           200: {
-            description: "Resultado da execução (sucesso ou falha lógica do fluxo)",
+            description:
+              "Resultado da execução (sucesso ou falha lógica do fluxo)",
             ...flowResultSchema,
           },
           400: {
@@ -174,6 +158,11 @@ async function buildApp() {
       });
       const headless = body.headless !== false;
 
+      request.log.info(
+        { runId, correlationId: request.headers["x-correlation-id"] },
+        "sync_exec_started",
+      );
+
       try {
         const result = await runContribuinteFlow(config, log, headless, runId);
         return reply.status(200).send(result);
@@ -182,6 +171,8 @@ async function buildApp() {
       }
     },
   );
+
+  await registerContribuinteAsyncRoutes(app);
 
   if (process.env.NODE_ENV === "development") {
     const { default: scalar } = await import("@scalar/fastify-api-reference");
@@ -195,17 +186,32 @@ async function buildApp() {
 }
 
 async function main(): Promise<void> {
+  await runMigrations();
   const app = await buildApp();
+
+  const shutdown = async () => {
+    await closeContribuinteQueue();
+    await app.close();
+    await closePool();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
+
   try {
     await app.listen({ port: PORT, host: HOST });
   } catch (e) {
-    const code = e && typeof e === "object" && "code" in e ? (e as NodeJS.ErrnoException).code : undefined;
+    const code =
+      e && typeof e === "object" && "code" in e
+        ? (e as NodeJS.ErrnoException).code
+        : undefined;
     if (code === "EADDRINUSE") {
       console.error(
         `[nfse-rpa] A porta ${PORT} já está em uso.\n` +
           `  • Suba em outra porta: PORT=3001 npm run dev\n` +
           `  • Ou veja o processo: ss -tlnp | grep :${PORT}  (ou lsof -i :${PORT})`,
       );
+      await closePool();
       process.exitCode = 1;
       return;
     }
@@ -217,7 +223,13 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error(err);
+  try {
+    await closeContribuinteQueue();
+  } catch {
+    /* ignore */
+  }
+  await closePool().catch(() => undefined);
   process.exitCode = 1;
 });

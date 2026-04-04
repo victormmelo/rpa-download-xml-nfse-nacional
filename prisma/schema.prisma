@@ -1,0 +1,46 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+  cancelled
+}
+
+model NfseJob {
+  id                      String    @id @default(uuid()) @db.Uuid
+  status                  JobStatus
+  runId                   String?   @map("run_id")
+  idempotencyKey          String?   @unique @map("idempotency_key")
+  correlationId           String?   @map("correlation_id")
+  payloadCiphertext       String?   @map("payload_ciphertext")
+  payloadNonce            String?   @map("payload_nonce")
+  payloadTag              String?   @map("payload_tag")
+  webhookUrl              String?   @map("webhook_url")
+  webhookSecretCiphertext String?   @map("webhook_secret_ciphertext")
+  webhookSecretNonce      String?   @map("webhook_secret_nonce")
+  webhookSecretTag        String?   @map("webhook_secret_tag")
+  resultJson              Json?     @map("result_json")
+  errorMessage            String?   @map("error_message")
+  errorCode               String?   @map("error_code")
+  attemptCount            Int       @default(0) @map("attempt_count")
+  maxAttempts             Int       @default(3) @map("max_attempts")
+  bullmqJobId             String?   @map("bullmq_job_id")
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  startedAt               DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt              DateTime? @map("finished_at") @db.Timestamptz(6)
+  credentialsClearedAt    DateTime? @map("credentials_cleared_at") @db.Timestamptz(6)
+
+  @@index([status], map: "nfse_jobs_status_idx")
+  @@index([createdAt], map: "nfse_jobs_created_at_idx")
+  @@map("nfse_jobs")
+}
