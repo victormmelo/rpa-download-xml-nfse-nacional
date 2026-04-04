@@ -39,6 +39,11 @@ export interface EmitidasConfig {
   siteOrigin: string;
   /** Link “Download XML” dentro de cada linha (`a[href*="/Notas/Download/NFSe/"]`). */
   xmlLinkSelector: string;
+  /**
+   * Elemento dentro da linha que indica nota cancelada (ex.: ícone `tb-cancelada.svg`).
+   * Relativo a cada `<tr>` da listagem.
+   */
+  situacaoCanceladaSelector: string;
   /** Menu “⋯” na linha — usado no fallback se `request.get` falhar. */
   menuTriggerSelector: string | undefined;
   /** Subpasta em `downloads/`: `runId` | `period` | `none`. */
@@ -212,6 +217,10 @@ function buildEmitidasConfig(): EmitidasConfig {
       "NFSE_EMITIDAS_XML_LINK_SELECTOR",
       'a[href*="/Notas/Download/NFSe/"]',
     )!,
+    situacaoCanceladaSelector: env(
+      "NFSE_EMITIDAS_SITUACAO_CANCELADA_SELECTOR",
+      'img[src*="tb-cancelada"]',
+    )!,
     menuTriggerSelector: env("NFSE_EMITIDAS_MENU_TRIGGER_SELECTOR", "a.icone-trigger"),
     downloadSubdirMode: parseDownloadSubdirMode(env("NFSE_DOWNLOAD_SUBDIR", "runId")),
     xmlIfExists: parseXmlIfExists(env("NFSE_XML_IF_EXISTS", "skip")),
@@ -251,6 +260,10 @@ function buildRecebidasConfig(emitidas: EmitidasConfig): EmitidasConfig {
     )!,
     siteOrigin: env("NFSE_RECEBIDAS_SITE_ORIGIN", emitidas.siteOrigin)!,
     xmlLinkSelector: env("NFSE_RECEBIDAS_XML_LINK_SELECTOR", emitidas.xmlLinkSelector)!,
+    situacaoCanceladaSelector: env(
+      "NFSE_RECEBIDAS_SITUACAO_CANCELADA_SELECTOR",
+      emitidas.situacaoCanceladaSelector,
+    )!,
     menuTriggerSelector:
       env("NFSE_RECEBIDAS_MENU_TRIGGER_SELECTOR") ?? emitidas.menuTriggerSelector,
     downloadSubdirMode: emitidas.downloadSubdirMode,

@@ -5,13 +5,16 @@ import type { AppConfig, EmitidasConfig, NotasListagemPhase } from "../config/in
 import { resolveListagemDownloadDir } from "../storage/layout.js";
 import { createXmlSink } from "../storage/xml-sink.js";
 import type { Logger } from "../logger/index.js";
-import { isPlausibleXml } from "../util/xml.js";
+import { applyCstatCancelada, isPlausibleXml } from "../util/xml.js";
 import { locatorFromSelector } from "./locator.js";
 
 export interface DownloadXmlResult {
   baixados: number;
   pulados: number;
   falhas: number;
+  /** Linhas com link/id válidos: situação conforme coluna do portal (ativa vs cancelada). */
+  notasAtivas: number;
+  notasCanceladas: number;
   /** Caminho local da pasta de XMLs ou URI `s3://bucket/prefix/.../`. */
   downloadDir: string;
 }
@@ -48,12 +51,28 @@ async function saveDownloadToFile(download: Download, targetPath: string): Promi
   await download.saveAs(targetPath);
 }
 
+async function rowIndicaCancelada(row: Locator, situacaoCanceladaSelector: string): Promise<boolean> {
+  return (await row.locator(situacaoCanceladaSelector).count()) > 0;
+}
+
+function patchBodyIfCancelada(body: string, cancelada: boolean, log: Logger, id: string): string {
+  if (!cancelada) return body;
+  const { out, matchCount } = applyCstatCancelada(body);
+  if (matchCount === 0) {
+    log.warn("Nota cancelada na listagem, mas não há <cStat> no XML para ajustar", { id });
+    return body;
+  }
+  log.info("XML ajustado para cancelada (cStat=200)", { id, ocorrenciasCStat: matchCount });
+  return out;
+}
+
 async function tryDownloadViaClick(
   page: Page,
   rowLocator: Locator,
   xmlLinkSelector: string,
   menuTriggerSelector: string | undefined,
   targetPath: string,
+  cancelada: boolean,
   log: Logger,
   defaultTimeoutMs: number,
 ): Promise<boolean> {
@@ -65,6 +84,11 @@ async function tryDownloadViaClick(
       link.click({ force: true, timeout: defaultTimeoutMs }),
     ]);
     await saveDownloadToFile(download, targetPath);
+    const raw = fs.readFileSync(targetPath, "utf8");
+    const patched = patchBodyIfCancelada(raw, cancelada, log, path.basename(targetPath, ".xml"));
+    if (patched !== raw) {
+      fs.writeFileSync(targetPath, patched, "utf8");
+    }
     log.info("XML obtido via evento download (clique forçado no link)", {
       arquivo: path.basename(targetPath),
     });
@@ -87,6 +111,11 @@ async function tryDownloadViaClick(
       link.click({ timeout: defaultTimeoutMs }),
     ]);
     await saveDownloadToFile(download, targetPath);
+    const raw2 = fs.readFileSync(targetPath, "utf8");
+    const patched2 = patchBodyIfCancelada(raw2, cancelada, log, path.basename(targetPath, ".xml"));
+    if (patched2 !== raw2) {
+      fs.writeFileSync(targetPath, patched2, "utf8");
+    }
     log.info("XML obtido via menu da linha + download", { arquivo: path.basename(targetPath) });
     return true;
   } catch (e2) {
@@ -119,12 +148,15 @@ export async function downloadXmlsFromNotasTable(
   let baixados = 0;
   let pulados = 0;
   let falhas = 0;
+  let notasAtivas = 0;
+  let notasCanceladas = 0;
 
   log.info("Iniciando downloads de XML", { fase: phase, linhas: n, downloadDir: sink.storageLocation });
 
   for (let i = 0; i < n; i++) {
     const row = rows.nth(i);
     const dataChave = (await row.getAttribute("data-chave")) ?? "";
+    const cancelada = await rowIndicaCancelada(row, e.situacaoCanceladaSelector);
     const link = row.locator(e.xmlLinkSelector).first();
     const href = await link.getAttribute("href");
 
@@ -141,6 +173,12 @@ export async function downloadXmlsFromNotasTable(
       continue;
     }
 
+    if (cancelada) {
+      notasCanceladas += 1;
+    } else {
+      notasAtivas += 1;
+    }
+
     if (await sink.shouldSkip(id)) {
       log.info("XML já existe e parece válido; pulando (NFSE_XML_IF_EXISTS=skip)", { id });
       pulados += 1;
@@ -151,7 +189,8 @@ export async function downloadXmlsFromNotasTable(
     const req = await tryDownloadViaRequest(page, absoluteUrl, navigationTimeoutMs);
 
     if (req.ok) {
-      await sink.writeFromString(id, req.body);
+      const body = patchBodyIfCancelada(req.body, cancelada, log, id);
+      await sink.writeFromString(id, body);
       log.info("XML baixado via request", { id });
       baixados += 1;
       continue;
@@ -169,6 +208,7 @@ export async function downloadXmlsFromNotasTable(
       e.xmlLinkSelector,
       e.menuTriggerSelector,
       targetPath,
+      cancelada,
       log,
       defaultTimeoutMs,
     );
@@ -188,9 +228,18 @@ export async function downloadXmlsFromNotasTable(
     baixados,
     pulados,
     falhas,
+    notasAtivas,
+    notasCanceladas,
     downloadDir: sink.storageLocation,
   });
-  return { baixados, pulados, falhas, downloadDir: sink.storageLocation };
+  return {
+    baixados,
+    pulados,
+    falhas,
+    notasAtivas,
+    notasCanceladas,
+    downloadDir: sink.storageLocation,
+  };
 }
 
 function nfseIdFromHref(href: string): string | null {

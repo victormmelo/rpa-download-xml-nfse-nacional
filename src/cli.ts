@@ -23,6 +23,9 @@ function printFase(nome: string, m: ListagemPhaseResult): void {
   console.log(
     `[nfse-rpa] ${nome} — XML: baixados=${m.xmlBaixados} pulados=${m.xmlPulados} falhas=${m.xmlFalhas}`,
   );
+  console.log(
+    `[nfse-rpa] ${nome} — situação (linhas com link XML): ativas=${m.notasAtivas} canceladas=${m.notasCanceladas}`,
+  );
 }
 
 async function main(): Promise<void> {

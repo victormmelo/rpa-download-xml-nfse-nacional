@@ -42,6 +42,10 @@ export interface ListagemPhaseResult {
   xmlBaixados: number;
   xmlPulados: number;
   xmlFalhas: number;
+  /** Linhas com link de XML válido classificadas como ativas (sem ícone de cancelada). */
+  notasAtivas: number;
+  /** Linhas com link de XML válido classificadas como canceladas na coluna situação. */
+  notasCanceladas: number;
   downloadDir?: string;
 }
 
@@ -52,6 +56,8 @@ function emptyListagemPhase(): ListagemPhaseResult {
     xmlBaixados: 0,
     xmlPulados: 0,
     xmlFalhas: 0,
+    notasAtivas: 0,
+    notasCanceladas: 0,
   };
 }
 
@@ -81,6 +87,8 @@ async function processarListagemNotas(
   let xmlBaixados = 0;
   let xmlPulados = 0;
   let xmlFalhas = 0;
+  let notasAtivas = 0;
+  let notasCanceladas = 0;
   let downloadDir: string | undefined;
 
   const maxPages = listagem.maxPages;
@@ -145,6 +153,8 @@ async function processarListagemNotas(
           xmlBaixados += dl.baixados;
           xmlPulados += dl.pulados;
           xmlFalhas += dl.falhas;
+          notasAtivas += dl.notasAtivas;
+          notasCanceladas += dl.notasCanceladas;
           downloadDir = dl.downloadDir;
         } else if (pagina === 1) {
           log.info("Sem linhas na tabela (primeira página); downloads de XML ignorados", {
@@ -189,6 +199,8 @@ async function processarListagemNotas(
     xmlBaixados,
     xmlPulados,
     xmlFalhas,
+    notasAtivas,
+    notasCanceladas,
     downloadDir,
   };
 }

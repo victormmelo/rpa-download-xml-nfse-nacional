@@ -26,6 +26,16 @@ export const listagemPhaseSchema = {
     xmlBaixados: { type: "integer" },
     xmlPulados: { type: "integer" },
     xmlFalhas: { type: "integer" },
+    notasAtivas: {
+      type: "integer",
+      description:
+        "Contagem de linhas com link de download válido classificadas como ativas (sem o seletor de cancelada).",
+    },
+    notasCanceladas: {
+      type: "integer",
+      description:
+        "Contagem de linhas com link válido onde o portal indica NFS-e cancelada; o XML gravado pode ter <cStat>200</cStat>.",
+    },
     downloadDir: {
       type: "string",
       description:
@@ -38,6 +48,8 @@ export const listagemPhaseSchema = {
     "xmlBaixados",
     "xmlPulados",
     "xmlFalhas",
+    "notasAtivas",
+    "notasCanceladas",
   ],
 } as const;
 
