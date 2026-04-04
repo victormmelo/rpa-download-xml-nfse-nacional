@@ -3,7 +3,17 @@ import { bullmqPrefixOptions, createRedisConnection } from "./redis.js";
 
 export const CONTRIBUINTE_QUEUE_NAME = "nfse-contribuinte";
 
-export type ContribuinteJobPayload = { jobId: string };
+export type ContribuinteJobPayload = {
+  jobId: string;
+  /** Propagação de trace Sentry (header `sentry-trace`). */
+  sentryTrace?: string;
+  baggage?: string;
+};
+
+export type ContribuinteTraceContext = {
+  sentryTrace?: string;
+  baggage?: string;
+};
 
 let queueInstance: Queue<ContribuinteJobPayload> | null = null;
 
@@ -34,9 +44,17 @@ export function getContribuinteQueue(): Queue<ContribuinteJobPayload> {
   return queueInstance;
 }
 
-export async function enqueueContribuinteJob(jobId: string): Promise<void> {
+export async function enqueueContribuinteJob(
+  jobId: string,
+  trace?: ContribuinteTraceContext,
+): Promise<void> {
   const queue = getContribuinteQueue();
-  await queue.add("run", { jobId }, { jobId });
+  const payload: ContribuinteJobPayload = {
+    jobId,
+    ...(trace?.sentryTrace ? { sentryTrace: trace.sentryTrace } : {}),
+    ...(trace?.baggage ? { baggage: trace.baggage } : {}),
+  };
+  await queue.add("run", payload, { jobId });
 }
 
 export async function removeQueuedContribuinteJob(jobId: string): Promise<boolean> {

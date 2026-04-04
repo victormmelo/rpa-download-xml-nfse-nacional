@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
-import type { FastifyError, FastifyInstance } from "fastify";
+import * as Sentry from "@sentry/node";
+import type { FastifyError, FastifyInstance, FastifyRequest } from "fastify";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -30,6 +31,23 @@ function prismaKnownToHttp(err: Prisma.PrismaClientKnownRequestError): {
   };
 }
 
+function captureIfServerError(
+  error: unknown,
+  request: FastifyRequest,
+  statusCode: number,
+  errorClass: string,
+): void {
+  if (statusCode < 500 || !Sentry.isEnabled()) return;
+  const err = error instanceof Error ? error : new Error(String(error));
+  Sentry.captureException(err, {
+    tags: { error_class: errorClass },
+    extra: {
+      correlation_id: request.id,
+      http_status: statusCode,
+    },
+  });
+}
+
 function httpErrorLabel(statusCode: number): string {
   if (statusCode === 400) return "Bad Request";
   if (statusCode === 401) return "Unauthorized";
@@ -46,6 +64,7 @@ export function registerGlobalErrorHandler(app: FastifyInstance): void {
       const { status, message, code } = prismaKnownToHttp(error);
       const level = status >= 500 ? "error" : "warn";
       request.log[level]({ err: error, reqId: request.id }, "prisma_request_error");
+      captureIfServerError(error, request, status, "technical_error");
       return reply.status(status).send({
         statusCode: status,
         error: httpErrorLabel(status),
@@ -57,6 +76,7 @@ export function registerGlobalErrorHandler(app: FastifyInstance): void {
 
     if (error instanceof Prisma.PrismaClientInitializationError) {
       request.log.error({ err: error, reqId: request.id }, "prisma_init_error");
+      captureIfServerError(error, request, 503, "technical_error");
       return reply.status(503).send({
         statusCode: 503,
         error: "Service Unavailable",
@@ -74,6 +94,7 @@ export function registerGlobalErrorHandler(app: FastifyInstance): void {
 
     if (statusCode >= 500) {
       request.log.error({ err: error, reqId: request.id }, "request_failed");
+      captureIfServerError(error, request, statusCode, "technical_error");
     } else {
       request.log.warn({ err: error, reqId: request.id }, "request_client_error");
     }

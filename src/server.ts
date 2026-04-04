@@ -1,4 +1,6 @@
 import "dotenv/config";
+import "./sentry/instrument-api.js";
+import * as Sentry from "@sentry/node";
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import swagger from "@fastify/swagger";
@@ -170,7 +172,17 @@ async function buildApp() {
       );
 
       try {
-        const result = await runContribuinteFlow(config, log, headless, runId);
+        const result = await Sentry.startSpan(
+          {
+            name: "api.contribuinte.execucao",
+            op: "http.handler",
+            attributes: {
+              correlation_id: request.id,
+              run_id: runId,
+            },
+          },
+          () => runContribuinteFlow(config, log, headless, runId),
+        );
         return reply.status(200).send(result);
       } finally {
         await log.close();
@@ -237,6 +249,12 @@ async function main(): Promise<void> {
 
 main().catch(async (err) => {
   console.error(err);
+  if (Sentry.isEnabled()) {
+    Sentry.captureException(err instanceof Error ? err : new Error(String(err)), {
+      tags: { error_class: "configuration_error" },
+    });
+    await Sentry.close(2000);
+  }
   try {
     await closeContribuinteQueue();
   } catch {

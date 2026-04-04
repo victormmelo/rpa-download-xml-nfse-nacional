@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import * as Sentry from "@sentry/node";
 import type { Page } from "playwright";
 import type { AppConfig, EmitidasConfig, NotasListagemPhase } from "../config/index.js";
 import { launchSession, saveScreenshot } from "../browser/index.js";
@@ -85,51 +86,73 @@ async function processarListagemNotas(
   const maxPages = listagem.maxPages;
 
   for (let pagina = 1; pagina <= maxPages; pagina += 1) {
-    log.info("Processando página de listagem", { fase: phase, pagina, maxPages });
+    await Sentry.startSpan(
+      {
+        name: "portal.listagem.paginate",
+        op: "browser",
+        attributes: {
+          listagem_phase: phase,
+          pagina,
+        },
+      },
+      async () => {
+        log.info("Processando página de listagem", { fase: phase, pagina, maxPages });
 
-    const linhas = await listarLinhasTabelaListagem(
-      page,
-      log,
-      listagem,
-      config.defaultTimeoutMs,
+        const linhas = await listarLinhasTabelaListagem(
+          page,
+          log,
+          listagem,
+          config.defaultTimeoutMs,
+        );
+        linhasTotal += linhas.length;
+        paginasProcessadas = pagina;
+
+        const limite = Math.min(linhas.length, MAX_LINHAS_LOG);
+        for (let i = 0; i < limite; i++) {
+          const L = linhas[i]!;
+          log.info(`Nota/listagem [${phase}] p${pagina} linha ${i + 1}`, {
+            texto: L.texto.slice(0, 2000),
+          });
+        }
+        if (linhas.length > MAX_LINHAS_LOG) {
+          log.info("Demais linhas omitidas do log nesta página", {
+            fase: phase,
+            pagina,
+            total: linhas.length,
+            logadas: MAX_LINHAS_LOG,
+          });
+        }
+
+        if (linhas.length > 0) {
+          const dl = await Sentry.startSpan(
+            {
+              name: "portal.xml.download",
+              op: "browser",
+              attributes: { listagem_phase: phase, pagina },
+            },
+            () =>
+              downloadXmlsFromNotasTable(
+                page,
+                log,
+                listagem,
+                config,
+                config.navigationTimeoutMs,
+                config.defaultTimeoutMs,
+                runId,
+                phase,
+              ),
+          );
+          xmlBaixados += dl.baixados;
+          xmlPulados += dl.pulados;
+          xmlFalhas += dl.falhas;
+          downloadDir = dl.downloadDir;
+        } else if (pagina === 1) {
+          log.info("Sem linhas na tabela (primeira página); downloads de XML ignorados", {
+            fase: phase,
+          });
+        }
+      },
     );
-    linhasTotal += linhas.length;
-    paginasProcessadas = pagina;
-
-    const limite = Math.min(linhas.length, MAX_LINHAS_LOG);
-    for (let i = 0; i < limite; i++) {
-      const L = linhas[i]!;
-      log.info(`Nota/listagem [${phase}] p${pagina} linha ${i + 1}`, {
-        texto: L.texto.slice(0, 2000),
-      });
-    }
-    if (linhas.length > MAX_LINHAS_LOG) {
-      log.info("Demais linhas omitidas do log nesta página", {
-        fase: phase,
-        pagina,
-        total: linhas.length,
-        logadas: MAX_LINHAS_LOG,
-      });
-    }
-
-    if (linhas.length > 0) {
-      const dl = await downloadXmlsFromNotasTable(
-        page,
-        log,
-        listagem,
-        config,
-        config.navigationTimeoutMs,
-        config.defaultTimeoutMs,
-        runId,
-        phase,
-      );
-      xmlBaixados += dl.baixados;
-      xmlPulados += dl.pulados;
-      xmlFalhas += dl.falhas;
-      downloadDir = dl.downloadDir;
-    } else if (pagina === 1) {
-      log.info("Sem linhas na tabela (primeira página); downloads de XML ignorados", { fase: phase });
-    }
 
     if (pagina >= maxPages) {
       if (await hasProximaPaginaListagem(page, listagem)) {
@@ -191,7 +214,10 @@ export async function runContribuinteFlow(
     hasCredentials: Boolean(config.credentials),
   });
 
-  const session = await launchSession(config, headless);
+  const session = await Sentry.startSpan(
+    { name: "browser.session.launch", op: "browser" },
+    () => launchSession(config, headless),
+  );
   const stamp = createFlowArtifactStamp(config.runIdTimeZone);
 
   const fail = (
@@ -208,7 +234,9 @@ export async function runContribuinteFlow(
   });
 
   try {
-    await openPortal(session.page, log, config.portalUrl);
+    await Sentry.startSpan({ name: "portal.open", op: "browser" }, () =>
+      openPortal(session.page, log, config.portalUrl),
+    );
 
     if (!config.credentials) {
       const shot = await saveScreenshot(
@@ -220,23 +248,41 @@ export async function runContribuinteFlow(
       return fail(shot, 1, "Missing NFSE_USER/NFSE_PASSWORD");
     }
 
-    await performLogin(session.page, log, config);
+    await Sentry.startSpan({ name: "portal.login", op: "browser" }, () =>
+      performLogin(session.page, log, config),
+    );
     log.info("Login concluído");
 
-    await goToNotasListagem(
-      session.page,
-      log,
-      config.emitidas.url,
-      config.navigationTimeoutMs,
-      "Notas emitidas",
+    await Sentry.startSpan(
+      {
+        name: "portal.listagem.navigate",
+        op: "browser",
+        attributes: { listagem_phase: "emitidas" },
+      },
+      () =>
+        goToNotasListagem(
+          session.page,
+          log,
+          config.emitidas.url,
+          config.navigationTimeoutMs,
+          "Notas emitidas",
+        ),
     );
 
-    await aplicarFiltroPeriodoListagem(
-      session.page,
-      log,
-      config.emitidas,
-      config.navigationTimeoutMs,
-      config.defaultTimeoutMs,
+    await Sentry.startSpan(
+      {
+        name: "portal.listagem.filter",
+        op: "browser",
+        attributes: { listagem_phase: "emitidas" },
+      },
+      () =>
+        aplicarFiltroPeriodoListagem(
+          session.page,
+          log,
+          config.emitidas,
+          config.navigationTimeoutMs,
+          config.defaultTimeoutMs,
+        ),
     );
 
     const emitidas = await processarListagemNotas(
@@ -262,20 +308,36 @@ export async function runContribuinteFlow(
     let shotRecebidas: string | undefined;
 
     if (config.runRecebidas) {
-      await goToNotasListagem(
-        session.page,
-        log,
-        config.recebidas.url,
-        config.navigationTimeoutMs,
-        "Notas recebidas",
+      await Sentry.startSpan(
+        {
+          name: "portal.listagem.navigate",
+          op: "browser",
+          attributes: { listagem_phase: "recebidas" },
+        },
+        () =>
+          goToNotasListagem(
+            session.page,
+            log,
+            config.recebidas.url,
+            config.navigationTimeoutMs,
+            "Notas recebidas",
+          ),
       );
 
-      await aplicarFiltroPeriodoListagem(
-        session.page,
-        log,
-        config.recebidas,
-        config.navigationTimeoutMs,
-        config.defaultTimeoutMs,
+      await Sentry.startSpan(
+        {
+          name: "portal.listagem.filter",
+          op: "browser",
+          attributes: { listagem_phase: "recebidas" },
+        },
+        () =>
+          aplicarFiltroPeriodoListagem(
+            session.page,
+            log,
+            config.recebidas,
+            config.navigationTimeoutMs,
+            config.defaultTimeoutMs,
+          ),
       );
 
       recebidas = await processarListagemNotas(
@@ -316,6 +378,12 @@ export async function runContribuinteFlow(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (Sentry.isEnabled()) {
+      Sentry.captureException(err instanceof Error ? err : new Error(message), {
+        tags: { error_class: "portal_error" },
+        extra: { operation_name: "rpa.contribuinte_flow", run_id: runId },
+      });
+    }
     log.error("Fluxo falhou", { message, stack: err instanceof Error ? err.stack : undefined });
     let shot: string | undefined;
     try {

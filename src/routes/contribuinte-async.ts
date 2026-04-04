@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import * as Sentry from "@sentry/node";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isValidPortalDate } from "../config/index.js";
 import {
@@ -217,61 +218,77 @@ export async function registerContribuinteAsyncRoutes(app: FastifyInstance): Pro
       const jobId = randomUUID();
       const maxAttempts = Math.max(1, Number(process.env.NFSE_JOB_MAX_ATTEMPTS ?? "3"));
 
-      try {
-        await createJob({
-          id: jobId,
-          idempotencyKey,
-          correlationId,
-          payloadCiphertext: enc.ciphertext,
-          payloadNonce: enc.nonce,
-          payloadTag: enc.tag,
-          webhookUrl: body.webhookUrl?.trim() || undefined,
-          webhookSecretCiphertext: webhookSecretEnc?.ciphertext,
-          webhookSecretNonce: webhookSecretEnc?.nonce,
-          webhookSecretTag: webhookSecretEnc?.tag,
-          maxAttempts,
-          bullmqJobId: jobId,
-        });
-      } catch (e) {
-        if (
-          e instanceof Prisma.PrismaClientKnownRequestError &&
-          e.code === "P2002"
-        ) {
-          const again = idempotencyKey
-            ? await findJobByIdempotencyKey(idempotencyKey)
-            : undefined;
-          if (again) {
-            return reply.status(202).send({
-              jobId: again.id,
-              status: again.status,
+      return Sentry.startSpan(
+        {
+          name: "api.contribuinte.job_enqueue",
+          op: "http.handler",
+          attributes: {
+            correlation_id: request.id,
+            job_id: jobId,
+          },
+        },
+        async () => {
+          try {
+            await createJob({
+              id: jobId,
+              idempotencyKey,
+              correlationId,
+              payloadCiphertext: enc.ciphertext,
+              payloadNonce: enc.nonce,
+              payloadTag: enc.tag,
+              webhookUrl: body.webhookUrl?.trim() || undefined,
+              webhookSecretCiphertext: webhookSecretEnc?.ciphertext,
+              webhookSecretNonce: webhookSecretEnc?.nonce,
+              webhookSecretTag: webhookSecretEnc?.tag,
+              maxAttempts,
+              bullmqJobId: jobId,
+            });
+          } catch (e) {
+            if (
+              e instanceof Prisma.PrismaClientKnownRequestError &&
+              e.code === "P2002"
+            ) {
+              const again = idempotencyKey
+                ? await findJobByIdempotencyKey(idempotencyKey)
+                : undefined;
+              if (again) {
+                return reply.status(202).send({
+                  jobId: again.id,
+                  status: again.status,
+                });
+              }
+            }
+            throw e;
+          }
+
+          try {
+            const traceData = Sentry.getTraceData();
+            await enqueueContribuinteJob(jobId, {
+              sentryTrace: traceData["sentry-trace"],
+              baggage: traceData.baggage,
+            });
+          } catch (err) {
+            await deleteJobById(jobId);
+            request.log.error(
+              { jobId, err },
+              "Falha ao enfileirar job (Redis indisponível ou rejeitou o comando)",
+            );
+            return reply.status(503).send({
+              statusCode: 503,
+              error: "Service Unavailable",
+              message:
+                "Não foi possível enfileirar o job. Verifique REDIS_URL / BullMQ e tente novamente.",
             });
           }
-        }
-        throw e;
-      }
 
-      try {
-        await enqueueContribuinteJob(jobId);
-      } catch (err) {
-        await deleteJobById(jobId);
-        request.log.error(
-          { jobId, err },
-          "Falha ao enfileirar job (Redis indisponível ou rejeitou o comando)",
-        );
-        return reply.status(503).send({
-          statusCode: 503,
-          error: "Service Unavailable",
-          message:
-            "Não foi possível enfileirar o job. Verifique REDIS_URL / BullMQ e tente novamente.",
-        });
-      }
+          request.log.info(
+            { jobId, correlationId, idempotencyKey },
+            "Job enfileirado",
+          );
 
-      request.log.info(
-        { jobId, correlationId, idempotencyKey },
-        "Job enfileirado",
+          return reply.status(202).send({ jobId, status: "queued" as const });
+        },
       );
-
-      return reply.status(202).send({ jobId, status: "queued" as const });
     },
   );
 

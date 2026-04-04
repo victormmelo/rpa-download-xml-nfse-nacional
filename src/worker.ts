@@ -1,4 +1,6 @@
 import "dotenv/config";
+import "./sentry/instrument-worker.js";
+import * as Sentry from "@sentry/node";
 import { Worker } from "bullmq";
 import { closePool } from "./db/client.js";
 import { runMigrations } from "./db/run-migrations.js";
@@ -128,144 +130,170 @@ async function main(): Promise<void> {
         return;
       }
 
-      const runId = createRunId({
-        jobId,
-        timeZone: baseConfig.runIdTimeZone,
-      });
-      const claimed = await claimJob(jobId, runId);
-      if (!claimed) {
-        const snap = await findJobById(jobId);
-        if (
-          snap?.status === "cancelled" ||
-          snap?.status === "succeeded" ||
-          snap?.status === "failed"
-        ) {
-          logLine({ jobId, status: snap.status }, "claim_skipped_terminal");
-          return;
-        }
-        logLine({ jobId, status: snap?.status }, "claim_failed_retry");
-        throw new Error("Não foi possível assumir o job; retentativa.");
-      }
-
-      await incrementAttemptCount(jobId);
-      const updated = await findJobById(jobId);
-      const maxAttempts = updated?.maxAttempts ?? 3;
-
-      const cipher =
-        row.payloadCiphertext && row.payloadNonce && row.payloadTag
-          ? {
-              ciphertext: row.payloadCiphertext,
-              nonce: row.payloadNonce,
-              tag: row.payloadTag,
-            }
-          : null;
-      if (!cipher) {
-        await markJobFailedInfra(jobId, "Payload do job ausente ou já removido.");
-        return;
-      }
-
-      let plain: JobPayloadPlain;
-      try {
-        plain = decryptJson<JobPayloadPlain>(cipher);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        await markJobFailedInfra(jobId, `Falha ao decriptar payload: ${msg}`);
-        return;
-      }
-
-      const webhookSecret = readWebhookSecret(row);
-      const log = createFileLogger(baseConfig, runId);
-
-      try {
-        const config = withRunParams(baseConfig, {
-          usuario: plain.usuario,
-          senha: plain.senha,
-          periodoInicial: plain.periodoInicial,
-          periodoFinal: plain.periodoFinal,
+      const processWithSpan = async () => {
+        const runId = createRunId({
+          jobId,
+          timeZone: baseConfig.runIdTimeZone,
         });
-        const result = await runContribuinteFlow(
-          config,
-          log,
-          plain.headless !== false,
-          runId,
-        );
-
-        if (!result.ok) {
-          await markJobFailedFlow(jobId, result);
-          logLine(
-            {
-              jobId,
-              runId,
-              correlationId: row.correlationId,
-              errorCode: "FLOW_ERROR",
-            },
-            "job_failed_flow",
-          );
-          if (row.webhookUrl) {
-            const errMsg =
-              result.errorMessage?.trim() || "Fluxo RPA concluído sem sucesso.";
-            await deliverWebhook(row.webhookUrl, webhookSecret, {
-              jobId,
-              status: "failed",
-              runId,
-              errorMessage: errMsg,
-              result,
-            });
+        Sentry.getActiveSpan()?.setAttribute("run_id", runId);
+        const claimed = await claimJob(jobId, runId);
+        if (!claimed) {
+          const snap = await findJobById(jobId);
+          if (
+            snap?.status === "cancelled" ||
+            snap?.status === "succeeded" ||
+            snap?.status === "failed"
+          ) {
+            logLine({ jobId, status: snap.status }, "claim_skipped_terminal");
+            return;
           }
-        } else {
-          await markJobSucceeded(jobId, result);
-          logLine(
-            {
-              jobId,
-              runId,
-              correlationId: row.correlationId,
-              ok: true,
-            },
-            "job_succeeded",
-          );
-
-          if (row.webhookUrl) {
-            await deliverWebhook(row.webhookUrl, webhookSecret, {
-              jobId,
-              status: "succeeded",
-              runId,
-              result,
-            });
-          }
+          logLine({ jobId, status: snap?.status }, "claim_failed_retry");
+          throw new Error("Não foi possível assumir o job; retentativa.");
         }
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        const after = await findJobById(jobId);
-        const attempts = after?.attemptCount ?? 0;
-        if (attempts >= maxAttempts) {
-          await markJobFailedInfra(jobId, msg);
-          logLine(
-            {
-              jobId,
-              runId,
-              correlationId: row.correlationId,
-              attempts,
-              maxAttempts,
-            },
-            "job_failed_final",
-          );
-          if (row.webhookUrl) {
-            await deliverWebhook(row.webhookUrl, webhookSecret, {
-              jobId,
-              status: "failed",
-              runId,
-              errorMessage: msg,
-            });
-          }
+
+        await incrementAttemptCount(jobId);
+        const updated = await findJobById(jobId);
+        const maxAttempts = updated?.maxAttempts ?? 3;
+
+        const cipher =
+          row.payloadCiphertext && row.payloadNonce && row.payloadTag
+            ? {
+                ciphertext: row.payloadCiphertext,
+                nonce: row.payloadNonce,
+                tag: row.payloadTag,
+              }
+            : null;
+        if (!cipher) {
+          await markJobFailedInfra(jobId, "Payload do job ausente ou já removido.");
           return;
         }
-        logLine(
-          { jobId, runId, attempts, maxAttempts, err: msg },
-          "job_failed_retry",
+
+        let plain: JobPayloadPlain;
+        try {
+          plain = decryptJson<JobPayloadPlain>(cipher);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          await markJobFailedInfra(jobId, `Falha ao decriptar payload: ${msg}`);
+          return;
+        }
+
+        const webhookSecret = readWebhookSecret(row);
+        const log = createFileLogger(baseConfig, runId);
+
+        try {
+          const config = withRunParams(baseConfig, {
+            usuario: plain.usuario,
+            senha: plain.senha,
+            periodoInicial: plain.periodoInicial,
+            periodoFinal: plain.periodoFinal,
+          });
+          const result = await runContribuinteFlow(
+            config,
+            log,
+            plain.headless !== false,
+            runId,
+          );
+
+          if (!result.ok) {
+            await markJobFailedFlow(jobId, result);
+            logLine(
+              {
+                jobId,
+                runId,
+                correlationId: row.correlationId,
+                errorCode: "FLOW_ERROR",
+              },
+              "job_failed_flow",
+            );
+            if (row.webhookUrl) {
+              const errMsg =
+                result.errorMessage?.trim() || "Fluxo RPA concluído sem sucesso.";
+              await deliverWebhook(row.webhookUrl, webhookSecret, {
+                jobId,
+                status: "failed",
+                runId,
+                errorMessage: errMsg,
+                result,
+              });
+            }
+          } else {
+            await markJobSucceeded(jobId, result);
+            logLine(
+              {
+                jobId,
+                runId,
+                correlationId: row.correlationId,
+                ok: true,
+              },
+              "job_succeeded",
+            );
+
+            if (row.webhookUrl) {
+              await deliverWebhook(row.webhookUrl, webhookSecret, {
+                jobId,
+                status: "succeeded",
+                runId,
+                result,
+              });
+            }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          const after = await findJobById(jobId);
+          const attempts = after?.attemptCount ?? 0;
+          if (attempts >= maxAttempts) {
+            await markJobFailedInfra(jobId, msg);
+            logLine(
+              {
+                jobId,
+                runId,
+                correlationId: row.correlationId,
+                attempts,
+                maxAttempts,
+              },
+              "job_failed_final",
+            );
+            if (row.webhookUrl) {
+              await deliverWebhook(row.webhookUrl, webhookSecret, {
+                jobId,
+                status: "failed",
+                runId,
+                errorMessage: msg,
+              });
+            }
+            return;
+          }
+          logLine(
+            { jobId, runId, attempts, maxAttempts, err: msg },
+            "job_failed_retry",
+          );
+          throw e;
+        } finally {
+          await log.close();
+        }
+      };
+
+      const traceIn = job.data.sentryTrace;
+      const runTraced = () =>
+        Sentry.startSpan(
+          {
+            name: "queue.contribuinte.process",
+            op: "queue.task",
+            attributes: { job_id: jobId },
+          },
+          () => processWithSpan(),
         );
-        throw e;
-      } finally {
-        await log.close();
+
+      if (traceIn) {
+        await Sentry.continueTrace(
+          {
+            sentryTrace: traceIn,
+            baggage: job.data.baggage,
+          },
+          runTraced,
+        );
+      } else {
+        await runTraced();
       }
     },
     { connection, concurrency, ...bullmqPrefixOptions() },
@@ -299,7 +327,13 @@ async function main(): Promise<void> {
   logLine({ concurrency }, "worker_started");
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error(err);
+  if (Sentry.isEnabled()) {
+    Sentry.captureException(err instanceof Error ? err : new Error(String(err)), {
+      tags: { error_class: "configuration_error", process_context: "nfse_rpa_worker_main" },
+    });
+    await Sentry.close(2000);
+  }
   process.exitCode = 1;
 });
